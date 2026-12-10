@@ -19,7 +19,7 @@ if (!window.supabase && navigator.onLine !== false) document.write('<script src=
   document.addEventListener('DOMContentLoaded', function () {
     var hdr = document.getElementById('hdr');
     if (hdr && window.BWFeedback) BWFeedback.mount({ app: 'field-measure', into: hdr, before: document.getElementById('sync'),
-      client: function () { return window.FMStore && FMStore.client && FMStore.client(); }, version: '2026-11-16',
+      client: function () { return window.FMStore && FMStore.client && FMStore.client(); }, version: '2026-12-10',
       extra: function () { return window.FMLog ? FMLog.text() : ''; },
       hint: 'No keyboard? With the Disto paired, the iPhone hides its own: hold the Disto’s arrow key for a second to bring it up, or switch the Disto off while you type.' });
   });
@@ -1138,7 +1138,7 @@ function paint(){
   var peekNums=peeking();
   var n=segCount();
   /* walls the measurements already pin down draw as done, with their length */
-  var woP={};try{woP=isInt()?workedOut():{};}catch(e){}
+  var woP={};try{woP=workedOut();}catch(e){}
   /* yellow: on a run that's been shot, but still waiting on another wall */
   var cvP={};try{cvP=isInt()?runCovered(woP):{};}catch(e){}
   ctx.lineCap='round';ctx.lineJoin='round';
@@ -1737,6 +1737,65 @@ function extFirstScale(i){
   });
   FMLog.add('ext-scale',{wall:i,k:Math.round(k*1000)/1000});
   return true;
+}
+/* An outside sketched before the inch scale, brought onto it on request.
+   Every outline grows or shrinks evenly about the house's corner 1 by the
+   median of (taped length / drawn length) over every measured wall, so the
+   proportions are the sketch's and the size is the tape's. Then each closed
+   outline with lengths is fitted, exactly as if they'd been typed now. The
+   old corners are kept on the job so it can be put back. */
+function extScaleRatio(J){
+  var rs=[];
+  (J.shapes||[]).forEach(function(sh){
+    var n=shapeSegs(sh);
+    for(var i=0;i<n;i++){
+      var m=dim16(sh.walls&&sh.walls[i]&&sh.walls[i].len);if(!m)continue;
+      var a=sh.pts[i],b=sh.pts[(i+1)%sh.pts.length],dd=Math.hypot(b.x-a.x,b.y-a.y);
+      if(dd>1)rs.push((m/16)/dd);
+    }
+  });
+  if(!rs.length)return{k:2.5,from:0};
+  rs.sort(function(a,b){return a-b;});
+  return{k:rs[rs.length>>1],from:rs.length};
+}
+function convertExtToInch(){
+  var J=curJob();if(isInt()||!J||J.extInch)return;
+  save();
+  var r=extScaleRatio(J),k=r.k;
+  J.preInch={at:Date.now(),view:JSON.parse(JSON.stringify(V)),
+    shapes:(J.shapes||[]).map(function(sh){return (sh.pts||[]).map(function(q){return{x:q.x,y:q.y};});})};
+  var h0=J.shapes[0]&&J.shapes[0].pts&&J.shapes[0].pts[0],O={x:h0?h0.x:0,y:h0?h0.y:0};
+  J.shapes.forEach(function(sh){
+    (sh.pts||[]).forEach(function(q){q.x=Math.round((O.x+(q.x-O.x)*k)*4)/4;q.y=Math.round((O.y+(q.y-O.y)*k)*4)/4;});
+  });
+  J.extInch=true;
+  var fitted=0,warn=[];
+  if(autoFitPref()&&!S.locked)J.shapes.forEach(function(sh){
+    if(!sh.closed||shapeSegs(sh)<3)return;
+    if(!(sh.walls||[]).some(function(w){return w&&w.len;}))return;
+    var res=withShape(sh,function(){return fitRoom(true);});
+    fitted++;
+    if(res&&res.msg)warn.push(sh.name+': '+res.msg);
+  });
+  /* undo steps saved before this hold the old-scale corners */
+  hist=[];future=[];HISTS=new WeakMap();
+  FMLog.add('ext-convert',{k:Math.round(k*1000)/1000,from:r.from,fitted:fitted});
+  fitView();
+  say('Drawn to the inch now'+(r.from?', scaled from '+r.from+' measured wall'+(r.from>1?'s':''):'')+
+    (fitted?' and fitted to the lengths':'')+'.'+(warn.length?' '+warn.join(' '):''));
+  render();
+}
+function revertExtInch(){
+  var J=curJob();if(isInt()||!J||!J.preInch)return;
+  var P=J.preInch;
+  J.shapes.forEach(function(sh,si){
+    var old=P.shapes[si];if(!old||!sh.pts||old.length!==sh.pts.length)return;
+    old.forEach(function(q,k){sh.pts[k].x=q.x;sh.pts[k].y=q.y;});
+  });
+  J.extInch=false;delete J.preInch;
+  hist=[];future=[];HISTS=new WeakMap();
+  FMLog.add('ext-revert',{});
+  fitView();say('Back to the old sketch.');render();
 }
 /* Save a wall's length the auto-fit way: one step of history holding the
    room and every other room on the floor, then the length, then the fit. */
@@ -3645,7 +3704,9 @@ function runRowsFor(dirs,noStraight){
    back with the length it has to be (inches). */
 function workedOut(){
   var n=segCount(),out={};
-  if(!isInt()||!S.closed||n<3)return out;
+  /* inside and out alike: it's tape arithmetic, so it holds on an old sketch
+     outside too - the drawing only supplies which way each wall runs */
+  if(!S.closed||n<3)return out;
   var dirs=roomDirs(),U=[],known={};
   for(var i=0;i<n;i++){var m=dim16(wallLen(i));if(m)known[i]=m/16;else U.push(i);}
   if(!U.length)return out;
@@ -3682,7 +3743,7 @@ function workedOut(){
 function nextBlankWall(from,dir){
   var n=segCount();if(!n)return -1;
   dir=dir||1;
-  var wo=isInt()?workedOut():{};
+  var wo=workedOut();
   for(var st=1;st<=n;st++){
     var k=(((from+dir*st)%n)+n)%n;
     if(wallLen(k)||wo[k])continue;
@@ -4179,8 +4240,8 @@ function blanks(){
     if(needsTie(j,si)&&!tieDone(sh))
       ties.push({shape:si,kind:'tie',
         label:'where '+sh.name+' sits relative to '+((j.shapes[0]&&j.shapes[0].name)||'the house')});
-    /* inside, a wall the measurements already pin down isn't missing */
-    var woB=(isInt()&&m)?withShape(sh,workedOut):{};
+    /* a wall the measurements already pin down isn't missing */
+    var woB=m?withShape(sh,workedOut):{};
     for(var q=0;q<m;q++)
       if(!(sh.walls&&sh.walls[q]&&sh.walls[q].len)&&!woB[q])
         walls.push({shape:si,kind:'wall',idx:q,label:sh.name+' wall '+(q+1)});
@@ -4649,7 +4710,203 @@ function reviewFlags(){
   out.sort(function(a,b){return a.pos-b.pos;});
   return out;
 }
+/* ---------- inside: checking a floor over ----------
+   Four things the tape can catch before you leave:
+   1. a room whose every wall is taped, but the lengths don't close;
+   2. a taped wall that auto-fit had to bend to make its room close;
+   3. walls between rooms that aren't the floor's wall thickness (or rooms
+      that overlap);
+   4. the floor's overall size against the outside of the house: what's
+      left over has to be a believable exterior wall, the same both ways. */
+var INT_CLOSE_TOL=8;      /* 1/2" in sixteenths */
+var INT_BEND_TOL=0.3;     /* inches; corners sit on 1/4", so less is rounding */
+var INT_THICK_TOL=0.3;    /* inches */
+function floorRooms(){
+  var f=cur(),out=[];
+  (f&&f.shapes||[]).forEach(function(sh,si){
+    if(sh.closed&&sh.pts&&sh.pts.length>=3)out.push({sh:sh,si:si});
+  });
+  return out;
+}
+function roomCloseFlags(){
+  var out=[];
+  floorRooms().forEach(function(r){
+    withShape(r.sh,function(){
+      var c=closure();if(!c||c.err<=INT_CLOSE_TOL)return;
+      var sus=closureSuspects(c);
+      out.push({kind:'room',si:r.si,w:sus.length?sus[0]:0,
+        title:r.sh.name+' — out by '+fmt16(Math.round(c.err)),
+        why:'Every wall is taped, but the lengths don’t come back to corner 1.'+
+          (sus.length?' Re-pull '+(sus.length>1?'walls ':'wall ')+sus.map(function(w){return w+1;}).join(', ')+
+            ' — '+(sus.length>1?'they run':'it runs')+' the way the error does.':' No single wall accounts for it.')});
+    });
+  });
+  return out;
+}
+function bentWallFlags(){
+  var out=[],f=cur();if(!f||!f.inch)return out;
+  floorRooms().forEach(function(r){
+    var sh=r.sh,n=shapeSegs(sh);
+    for(var i=0;i<n;i++){
+      var m=dim16(sh.walls&&sh.walls[i]&&sh.walls[i].len);if(!m)continue;
+      var a=sh.pts[i],b=sh.pts[(i+1)%sh.pts.length],dl=Math.hypot(b.x-a.x,b.y-a.y),d=dl-m/16;
+      if(Math.abs(d)<=INT_BEND_TOL)continue;
+      out.push({kind:'room',si:r.si,w:i,
+        title:sh.name+' wall '+(i+1)+' — taped '+showLen(sh.walls[i].len),
+        why:'The drawing has it '+fmt16(Math.round(Math.abs(d)*16))+(d>0?' longer':' shorter')+
+          ': auto-fit had to bend it for the room to close. One of the lengths in this room is off — this one or its neighbours.'});
+    }
+  });
+  return out;
+}
+/* Walls between rooms: two parallel faces, overlapping along their length,
+   should sit exactly the floor's wall thickness apart. */
+function thickFlags(){
+  var out=[],f=cur();if(!f||!f.inch)return out;
+  var t=wallThick16()/16,rooms=floorRooms(),seen={};
+  rooms.forEach(function(ra){
+    var P=ra.sh.pts,n=P.length;
+    for(var i=0;i<n;i++){
+      var A=P[i],B=P[(i+1)%n],wx=B.x-A.x,wy=B.y-A.y,wl=Math.hypot(wx,wy);if(wl<6)continue;
+      var ux=wx/wl,uy=wy/wl,nx=-uy,ny=ux,mid={x:(A.x+B.x)/2,y:(A.y+B.y)/2};
+      if(pointInPoly({x:mid.x+nx,y:mid.y+ny},P)){nx=-nx;ny=-ny;}       /* point out of the room */
+      rooms.forEach(function(rb){
+        if(rb.si===ra.si)return;
+        var key=Math.min(ra.si,rb.si)+':'+Math.max(ra.si,rb.si);
+        if(seen[key])return;
+        var Q=rb.sh.pts,m=Q.length;
+        for(var k=0;k<m;k++){
+          var C=Q[k],D=Q[(k+1)%m],vx=D.x-C.x,vy=D.y-C.y,vl=Math.hypot(vx,vy);if(vl<6)continue;
+          if(Math.abs(ux*vy/vl-uy*vx/vl)>0.02)continue;
+          var dist=(C.x-A.x)*nx+(C.y-A.y)*ny;
+          if(dist<-12||dist>t+6)continue;
+          var s1=(C.x-A.x)*ux+(C.y-A.y)*uy,s2=(D.x-A.x)*ux+(D.y-A.y)*uy;
+          if(Math.min(wl,Math.max(s1,s2))-Math.max(0,Math.min(s1,s2))<6)continue;
+          if(Math.abs(dist-t)<=INT_THICK_TOL)continue;
+          seen[key]=1;
+          out.push({kind:'room',si:ra.si,w:i,
+            title:dist<0.25?(ra.sh.name+' runs into '+rb.sh.name):
+              ('Wall between '+ra.sh.name+' and '+rb.sh.name+' — '+fmt16(Math.round(dist*16))),
+            why:dist<0.25?('Wall '+(i+1)+' of '+ra.sh.name+' sits '+fmt16(Math.round((t-dist)*16))+
+                ' inside where it should be — the rooms overlap. A length on one side is too long.'):
+              ('Drawn '+fmt16(Math.round(dist*16))+' thick, but walls on this floor are '+showLen(f.wallT)+
+                '. Either it’s a thicker wall (plumbing, a chase) or a length on one side is off.')});
+          return;
+        }
+      });
+    }
+  });
+  return out;
+}
+/* The house's outside in inches, walked from the tape (measured, else worked
+   out). Null until every wall has one. */
+function extExtents(){
+  var J=curJob(),h=J&&J.shapes&&J.shapes[0];
+  if(!h||!h.closed||!h.pts||h.pts.length<3)return null;
+  return withShape(h,function(){
+    var n=segCount(),wo=workedOut(),d=roomDirs(),x=0,y=0,xs=[0],ys=[0];
+    for(var i=0;i<n;i++){
+      var L=dim16(wallLen(i))/16||wo[i];if(!L)return null;
+      x+=d[i].x*L;y+=d[i].y*L;xs.push(x);ys.push(y);
+    }
+    return{w:Math.max.apply(null,xs)-Math.min.apply(null,xs),h:Math.max.apply(null,ys)-Math.min.apply(null,ys),name:h.name||'House'};
+  });
+}
+function insideOutside(){
+  var f=cur();if(!f||!f.inch)return{note:'Only for floors drawn at the inch scale (started 11/12 or later).'};
+  var rooms=floorRooms();if(!rooms.length)return{note:'No rooms drawn on this floor yet.'};
+  var allDone=rooms.every(function(r){return withShape(r.sh,function(){
+    var n=segCount(),wo=workedOut();for(var i=0;i<n;i++)if(!wallLen(i)&&!wo[i])return false;return true;});});
+  if(!allDone)return{note:'Needs every room on this floor measured first.'};
+  var E=extExtents();if(!E)return{note:'Needs the outside measured all the way round (Exterior side of this job).'};
+  var xs=[],ys=[];rooms.forEach(function(r){r.sh.pts.forEach(function(q){xs.push(q.x);ys.push(q.y);});});
+  var iw=Math.max.apply(null,xs)-Math.min.apply(null,xs),ih=Math.max.apply(null,ys)-Math.min.apply(null,ys);
+  /* the outside may have been walked turned the other way: pair the sides up
+     whichever way leaves the more alike wall thickness */
+  var a={w:(E.w-iw)/2,h:(E.h-ih)/2},b={w:(E.h-iw)/2,h:(E.w-ih)/2},p=Math.abs(a.w-a.h)<=Math.abs(b.w-b.h)?a:b;
+  var swap=(p===b);
+  var lines=[
+    {k:'Across ('+(swap?'outside depth':'outside width')+')',out:swap?E.h:E.w,inn:iw,wall:p.w},
+    {k:'Down ('+(swap?'outside width':'outside depth')+')',out:swap?E.w:E.h,inn:ih,wall:p.h}];
+  var why=[];
+  lines.forEach(function(l){
+    if(l.wall<0)why.push(l.k.split(' ')[0]+': inside is bigger than the outside by '+fmt16(Math.round(-l.wall*32))+'.');
+    else if(l.wall<3)why.push(l.k.split(' ')[0]+': leaves only '+fmt16(Math.round(l.wall*16))+' for each outside wall.');
+    else if(l.wall>14)why.push(l.k.split(' ')[0]+': leaves '+fmt16(Math.round(l.wall*16))+' for each outside wall — a room may be missing, or a length is short.');
+  });
+  if(!why.length&&Math.abs(lines[0].wall-lines[1].wall)>2)
+    why.push('Outside walls come out '+fmt16(Math.round(lines[0].wall*16))+' one way and '+fmt16(Math.round(lines[1].wall*16))+
+      ' the other. They should be about the same.');
+  return{lines:lines,why:why,name:E.name};
+}
+function intReviewFlags(){
+  var out=[].concat(roomCloseFlags(),bentWallFlags(),thickFlags());
+  var io=insideOutside();
+  if(io.why&&io.why.length)out.push({kind:'none',title:'Inside doesn’t match the outside',why:io.why.join(' ')});
+  return out;
+}
+function goRoomWall(si,w){
+  var f=cur();
+  if(f.active!==si){save();f.active=si;intoState();}
+  closeReview();backToReview=true;
+  setMode('measure');fitView();
+  if(w>=0&&w<segCount()){focusAt(midOf(w));render();askLength(w);}else{backToReview=false;render();}
+}
+function openIntReview(){
+  var box=document.getElementById('revbox');
+  box.innerHTML='';
+  var J=curJob(),f=cur();
+  box.appendChild(el('div','rvtitle',((J&&J.name)||'This job')+' — '+((f&&f.floor)||'floor')));
+  box.appendChild(el('div','rvsub','The whole floor checked against itself and against the outside. Anything listed is worth a second pull before you leave.'));
+  var fl=intReviewFlags();
+  if(fl.length){
+    var fw=el('div','rvflags');
+    fw.appendChild(el('div','h','Worth a look  ·  '+fl.length));
+    fl.forEach(function(fg){
+      var r=el('div','rvflag'),L=el('div');
+      L.appendChild(el('b',null,fg.title));L.appendChild(el('small',null,fg.why));r.appendChild(L);
+      if(fg.kind==='room'){
+        var acts=el('div','rvacts'),go=el('button','rvact go','Go');
+        go.addEventListener('click',function(){goRoomWall(fg.si,fg.w);});
+        acts.appendChild(go);r.appendChild(acts);
+      }
+      fw.appendChild(r);
+    });
+    box.appendChild(fw);
+  }else box.appendChild(el('div','rvnote ok','Nothing flagged. The rooms close, nothing was bent to fit, and the walls between rooms are the right thickness.'));
+
+  function sec(name){box.appendChild(el('div','rvhead',name));}
+  function line(k,v,sub,bad){
+    var r=el('div','rvline'),kk=el('div','k');
+    kk.appendChild(document.createTextNode(k));if(sub)kk.appendChild(el('small',null,sub));
+    var vv=el('div','v'+(v?'':' gone'),v||'—');if(bad)vv.style.color='var(--miss)';
+    r.appendChild(kk);r.appendChild(vv);box.appendChild(r);
+  }
+  sec('Does each room close');
+  floorRooms().forEach(function(r){
+    withShape(r.sh,function(){
+      var c=closure(),wo=workedOut(),nwo=Object.keys(wo).length;
+      if(c)line(r.sh.name,c.err<=INT_CLOSE_TOL?'closes':'out '+fmt16(Math.round(c.err)),
+        'every wall taped',c.err>INT_CLOSE_TOL);
+      else if(nwo)line(r.sh.name,'not checked','wall'+(nwo>1?'s ':' ')+Object.keys(wo).map(function(w){return +w+1;}).join(', ')+
+        ' worked out, not taped — shoot one to check the room');
+      else line(r.sh.name,'','walls still blank');
+    });
+  });
+  sec('Inside against the outside');
+  var io=insideOutside();
+  if(io.note)box.appendChild(el('div','rvnote',io.note));
+  else io.lines.forEach(function(l){
+    line(l.k,fmt16(Math.round(l.wall*16))+' / wall',
+      'outside '+fmt16(Math.round(l.out*16))+'  ·  inside '+fmt16(Math.round(l.inn*16)),
+      l.wall<3||l.wall>14);
+  });
+  sec('Wall between rooms');
+  line('Set for this floor',showLen(f.wallT));
+  document.getElementById('review').hidden=false;
+}
 function openReview(){
+  if(isInt()){openIntReview();return;}
   var box=document.getElementById('revbox');
   box.innerHTML='';
   var j=cur(),sh=curShape(),n=segCount();
@@ -4693,7 +4950,12 @@ function openReview(){
 
   var c=closure();
   box.appendChild(el('div','rvhead','Does the shape close'));
-  if(!c)box.appendChild(el('div','rvnote','Needs every wall measured before this can be worked out.'));
+  var woR=workedOut(),nwoR=Object.keys(woR);
+  if(!c&&nwoR.length)box.appendChild(el('div','rvnote',
+    'Wall'+(nwoR.length>1?'s ':' ')+nwoR.map(function(w){return +w+1;}).join(', ')+
+    (nwoR.length>1?' were':' was')+' worked out from the others, not taped, so the shape can’t be checked yet. Shoot '+
+    (nwoR.length>1?'one of them':'it')+' and this tells you whether your lengths agree.'));
+  else if(!c)box.appendChild(el('div','rvnote','Needs every wall measured before this can be worked out.'));
   else{
     var ratio=c.err?Math.round(c.per/c.err):0;
     box.appendChild(el('div','rvnote'+(closureBad(c)?'':' ok'),
@@ -4902,10 +5164,11 @@ function summaryText(){
         else
           out.push('  SITS  — MISSING — (not tied to the house)');
       }
-      var dirs=roomDirs(),np=S.pts.length;
+      var dirs=roomDirs(),np=S.pts.length,woS={};try{woS=workedOut();}catch(e){}
       for(var i=0;i<n;i++){
         out.push('  '+padR('Wall '+(i+1),8)+padR(cName(i,np)+'-'+cName(i+1,np),9)+padR(dirWord(dirs[i]),12)+
-          (showLen(wallLen(i))||'— MISSING —')+photoRefs(here('Wall '+(i+1))));
+          (showLen(wallLen(i))||(woS[i]?'~'+fmt16(Math.round(woS[i]*16))+'  (worked out, not taped)':'— MISSING —'))+
+          photoRefs(here('Wall '+(i+1))));
         var wrun=S.walls[i]&&S.walls[i].run;
         if(inside&&wrun&&wrun.len)
           out.push('      whole run, walls '+(i+1)+'-'+(wrun.to+1)+' straight across:  '+showLen(wrun.len));
@@ -5667,7 +5930,7 @@ function render(){
   var n=segCount();
   if(S.tab==='walls'){
     var done=0;for(var i=0;i<n;i++)if(wallLen(i))done++;
-    var woT=isInt()?workedOut():{},nWo=Object.keys(woT).length,cvT=isInt()?runCovered(woT):{};
+    var woT=workedOut(),nWo=Object.keys(woT).length,cvT=isInt()?runCovered(woT):{};
     var t=el('div','tally'+(n&&done+nWo===n?' done':''),n?(done+' of '+n+' walls measured'+(nWo?', '+nWo+' worked out':'')+
       (done+nWo===n?'  ✓':'')):'No walls yet');
     view.appendChild(t);
@@ -5687,6 +5950,37 @@ function render(){
           if(on&&S.closed&&done>0){fitRoom();}   /* catch up now it's on */
           else{say(on?'Auto-fit on.':'Auto-fit off for '+(isInt()?cur().floor:'the outside')+'.');render();}
         }));
+    }
+    /* inside: the floor check, any time, not only once nothing is blank */
+    if(isInt()&&floorRooms().length){
+      var nfl=intReviewFlags().length;
+      var cr=rowBtn('Check this floor','rooms close, walls between rooms, inside against the outside',
+        nfl?nfl+' to look at':'All good',openIntReview);
+      if(nfl){var cv2=cr.querySelector('.val');if(cv2)cv2.style.color='var(--miss)';}
+      view.appendChild(cr);
+    }
+    /* an outside sketched before the inch scale: one tap brings it over */
+    if(!isInt()&&curJob()){
+      var Jx=curJob(),hasDrawn=(Jx.shapes||[]).some(function(sh){return sh.pts&&sh.pts.length>1;});
+      if(!Jx.extInch&&hasDrawn){
+        view.appendChild(rowBtn('Drawing scale','old sketch — tap to draw it to the inch, with auto-fit','Convert',
+          function(){
+            var rx=extScaleRatio(Jx);
+            confirmBox('Convert to inch scale',
+              (rx.from?'Every outline is resized from your '+rx.from+' measured wall'+(rx.from>1?'s':'')+
+                ' and then fitted to the lengths, the way a new outside works. ':
+                'No walls are measured yet, so the sketch is resized by a rough guess; the first length you save sets it right. ')+
+              'Lengths, openings, heights and photos don’t change. You can put the old sketch back from this same row.',
+              'Convert',convertExtToInch);
+          }));
+      }else if(Jx.extInch&&Jx.preInch){
+        view.appendChild(rowBtn('Drawing scale','converted to the inch — tap to put the old sketch back','Inch',
+          function(){
+            confirmBox('Put the old sketch back',
+              'The outlines go back to how they were drawn before converting. Any corners moved since are lost; lengths and openings stay.',
+              'Put it back',revertExtInch);
+          }));
+      }
     }
     /* A pool or a shed is drawn away from the house, so the drawing cannot
        say where it is. Two numbers off one house wall can. */
@@ -6044,7 +6338,8 @@ function render(){
     fb.dataset.mode='check';
     fb.style.background='var(--ok)';
   }else{
-    var bwLeft=0;for(var q3=0;q3<segCount();q3++)if(!wallLen(q3))bwLeft++;
+    var bwLeft=0,woF={};try{woF=workedOut();}catch(e){}
+    for(var q3=0;q3<segCount();q3++)if(!wallLen(q3)&&!woF[q3])bwLeft++;
     fb.innerHTML='';
     fb.appendChild(document.createTextNode(bwLeft?'Next wall ›':'Next ›'));
     var fbs=document.createElement('small');fbs.textContent=total+' left';fb.appendChild(fbs);

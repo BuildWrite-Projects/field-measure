@@ -7,7 +7,8 @@
  * Bump VERSION whenever the app files change, or phones will keep serving the old
  * copy from cache.
  */
-var VERSION = 'fm-v46';
+var VERSION = 'fm-v47';
+/* fm-v47: outside works out the last wall(s) like inside; old outsides can convert to the inch scale; inside Check it over (room closure, bent walls, wall thickness, inside vs outside) */
 /* fm-v46: sign-in/sign-up sheets hang from the top (keyboard hid Create account), clearer no-library message, second source for supabase.js, header status is a readable button ("Sign in" when signed out) */
 /* fm-v45: shot list leaves the drawing movable behind its cards, wall numbers showing */
 /* fm-v44: outside drawn to the inch, with auto-fit */
