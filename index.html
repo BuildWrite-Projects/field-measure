@@ -19,7 +19,7 @@ if (!window.supabase && navigator.onLine !== false) document.write('<script src=
   document.addEventListener('DOMContentLoaded', function () {
     var hdr = document.getElementById('hdr');
     if (hdr && window.BWFeedback) BWFeedback.mount({ app: 'field-measure', into: hdr, before: document.getElementById('sync'),
-      client: function () { return window.FMStore && FMStore.client && FMStore.client(); }, version: '2026-12-10',
+      client: function () { return window.FMStore && FMStore.client && FMStore.client(); }, version: '2026-12-10b',
       extra: function () { return window.FMLog ? FMLog.text() : ''; },
       hint: 'No keyboard? With the Disto paired, the iPhone hides its own: hold the Disto’s arrow key for a second to bring it up, or switch the Disto off while you type.' });
   });
@@ -268,7 +268,13 @@ pre#sumtext{font-family:var(--num);font-size:12.5px;line-height:1.6;white-space:
 .chip.sidechip,.chip.floorchip{font-weight:700}
 #caret{font-size:11px;opacity:.65;flex:0 0 auto}
 
-#sheet{position:absolute;inset:0;background:rgba(0,0,0,.4);display:flex;align-items:flex-end;z-index:20}
+/* The app draws under the iPhone's status bar (black-translucent), and iOS
+   keeps taps in that strip for itself. A tall sheet (an opening: type chips,
+   Estimated, three boxes, keypad) used to grow up into it, leaving the
+   Window/Door chips visible but dead. Stop the sheet below the status bar;
+   anything taller scrolls inside it. */
+#sheet{position:absolute;inset:0;background:rgba(0,0,0,.4);display:flex;align-items:flex-end;z-index:20;
+  padding-top:calc(env(safe-area-inset-top,0px) + 8px)}
 #sheet[hidden]{display:none!important}
 #sheetbox{width:100%;background:var(--surface);border-radius:14px 14px 0 0;padding:14px 14px calc(14px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:9px;max-height:100%;overflow-y:auto}
 #sheettitle{font-family:var(--display);font-size:19px;letter-spacing:.06em;text-transform:uppercase;font-weight:700}
